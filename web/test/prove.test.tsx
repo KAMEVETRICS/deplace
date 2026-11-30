@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const ME = "4jKZns1aveRVjBmGrvTp9ovsptBMktCJgoZ3zC5XTRsVrqjyuF";
-const { api, provider, ApiError } = vi.hoisted(() => {
+const OTHER = "3qedXEmjY43FLLSpB8tsFAc2gZsmydxd7V6vYh1QJhDbukYVoQ";
+const { api, provider, ApiError, listeners, wallet } = vi.hoisted(() => {
   class ApiError extends Error {
     constructor(
       readonly status: number,
@@ -13,7 +14,20 @@ const { api, provider, ApiError } = vi.hoisted(() => {
       super(message);
     }
   }
-  const provider = { on: () => provider, removeListener: () => provider, requestVerifiablePresentation: vi.fn() };
+  // Keeps the app's listeners, so a test can switch accounts as the wallet does.
+  const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+  const wallet = { account: "" };
+  const provider = {
+    on(event: string, fn: (...args: unknown[]) => void) {
+      (listeners[event] ??= []).push(fn);
+      return provider;
+    },
+    removeListener(event: string, fn: (...args: unknown[]) => void) {
+      listeners[event] = (listeners[event] ?? []).filter((f) => f !== fn);
+      return provider;
+    },
+    requestVerifiablePresentation: vi.fn(),
+  };
   const api = {
     config: vi.fn(async () => ({ decimals: 6, rewardToken: "EUDemo" })),
     schema: vi.fn(async () => ({ type: "ModuleSchema", value: "" })),
@@ -24,12 +38,12 @@ const { api, provider, ApiError } = vi.hoisted(() => {
     act: vi.fn(),
     bounties: vi.fn(async () => ({ bounties: [], names: {} })),
   };
-  return { api, provider, ApiError };
+  return { api, provider, ApiError, listeners, wallet };
 });
 vi.mock("../src/api.js", () => ({ api, ApiError, setToken: vi.fn() }));
 vi.mock("../src/wallet.js", async (original) => ({
   ...(await original<typeof import("../src/wallet.js")>()), // the real requestProof
-  connectWallet: vi.fn(async () => ({ provider, account: ME })),
+  connectWallet: vi.fn(async () => ({ provider, account: wallet.account })),
   signChallenge: vi.fn(async () => ({})),
 }));
 const { App } = await import("../src/App.js");
@@ -44,6 +58,8 @@ function Probe() {
     <div>
       <p>account: {s.account ?? "none"}</p>
       <p>busy: {String(s.busy)}</p>
+      <i data-testid="toast" data-text={s.toast?.text ?? ""} />
+      <button onClick={s.signOut}>leave</button>
       <button onClick={() => void s.connect()}>connect</button>
       <button onClick={() => void s.prove("age-18").then((ok) => results.push(ok))}>prove</button>
       <button onClick={() => void s.run("Claim", () => api.act())}>claim</button>
@@ -54,6 +70,8 @@ function Probe() {
 
 beforeEach(async () => {
   results.length = 0;
+  wallet.account = ME;
+  for (const k of Object.keys(listeners)) delete listeners[k];
   location.hash = "#/board";
   api.login.mockResolvedValue({ token: "t", identity: { kind: "person", label: "Verified person", account: ME, username: "alice" } });
   api.proofChallenge.mockResolvedValue(CHALLENGE);
@@ -124,6 +142,124 @@ describe("proving a preset", () => {
     await prove(false);
     expect(screen.getByText("Connect your wallet first.")).toBeTruthy();
     expect(api.proofChallenge).not.toHaveBeenCalled();
+  });
+});
+
+describe("signing out or switching accounts during a proof", () => {
+  /** A promise the test settles when it wants to. */
+  function later<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((a, b) => ((resolve = a), (reject = b)));
+    return { promise, resolve, reject };
+  }
+  const fire = (event: string, ...args: unknown[]) => act(() => (listeners[event] ?? []).forEach((f) => f(...args)));
+  const toast = () => screen.getByTestId("toast").dataset.text!;
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+  const start = () => fireEvent.click(screen.getByRole("button", { name: "prove" }));
+  const SWITCHED = /switched accounts.*proving 18\+ for 4jKZns…rqjyuF.*switch the wallet back to that account.*connect again/i;
+
+  it("never sends a proof the wallet makes after the switch, and says which account to use", async () => {
+    await connect();
+    const wait = later<object>();
+    provider.requestVerifiablePresentation.mockReturnValueOnce(wait.promise);
+    start();
+    await waitFor(() => expect(provider.requestVerifiablePresentation).toHaveBeenCalledOnce());
+    fire("accountChanged", OTHER);
+    expect(toast()).toMatch(SWITCHED);
+    expect(screen.getByText("busy: false")).toBeTruthy(); // ready to connect again at once
+
+    wait.resolve({ made: "up" });
+    await settle();
+    expect(results).toEqual([false]);
+    expect(api.prove).not.toHaveBeenCalled();
+    expect(toast()).toMatch(SWITCHED);
+  });
+
+  it("doesn't ask the wallet once the account has switched", async () => {
+    await connect();
+    const wait = later<typeof CHALLENGE>();
+    api.proofChallenge.mockReturnValueOnce(wait.promise);
+    start();
+    await waitFor(() => expect(api.proofChallenge).toHaveBeenCalledOnce());
+    fire("accountChanged", OTHER);
+    wait.resolve(CHALLENGE);
+    await settle();
+    expect(provider.requestVerifiablePresentation).not.toHaveBeenCalled();
+    expect(results).toEqual([false]);
+    expect(toast()).toMatch(SWITCHED);
+  });
+
+  it.each(["saves", "refuses"])("doesn't show the result to a signed-out page when the board %s a proof it was already checking", async (way) => {
+    await connect();
+    const wait = later<object>();
+    api.prove.mockReturnValueOnce(wait.promise);
+    start();
+    await waitFor(() => expect(api.prove).toHaveBeenCalledOnce());
+    fire("accountChanged", OTHER);
+    if (way === "saves") wait.resolve({ preset: "age-18", expiresAt: 1 });
+    else wait.reject(new ApiError(400, "the proof did not verify", {}));
+    await settle();
+    expect(results).toEqual([false]);
+    expect(toast()).toMatch(SWITCHED);
+    expect(toast()).toMatch(/may already be saved/);
+  });
+
+  it("keeps one account's old proof away from the next account's session, message and buttons", async () => {
+    await connect();
+    const old = later<object>();
+    provider.requestVerifiablePresentation.mockReturnValueOnce(old.promise);
+    start();
+    await waitFor(() => expect(provider.requestVerifiablePresentation).toHaveBeenCalledOnce());
+    fire("accountChanged", OTHER);
+
+    wallet.account = OTHER;
+    fireEvent.click(screen.getByRole("button", { name: "connect" }));
+    await screen.findByText(`account: ${OTHER}`);
+    await screen.findByText("busy: false");
+    const next = later<object>();
+    provider.requestVerifiablePresentation.mockReturnValueOnce(next.promise);
+    start();
+    await waitFor(() => expect(provider.requestVerifiablePresentation).toHaveBeenCalledTimes(2));
+    const message = toast();
+
+    old.resolve({ made: "by the first account" });
+    await settle();
+    expect(api.prove).not.toHaveBeenCalled();
+    expect(toast()).toBe(message);
+    expect(screen.getByText("busy: true")).toBeTruthy(); // the second account's proof is still waiting
+
+    next.resolve({ made: "by the second account" });
+    await waitFor(() => expect(results).toEqual([false, true]));
+    expect(api.prove.mock.calls).toEqual([[CHALLENGE.challenge, '{"made":"by the second account"}']]);
+  });
+
+  it("ignores a proof that finishes after signing out, or after the wallet disconnects", async () => {
+    for (const leave of [() => fireEvent.click(screen.getByRole("button", { name: "leave" })), () => fire("accountDisconnected")]) {
+      vi.clearAllMocks();
+      results.length = 0;
+      await connect();
+      const wait = later<object>();
+      provider.requestVerifiablePresentation.mockReturnValueOnce(wait.promise);
+      start();
+      await waitFor(() => expect(provider.requestVerifiablePresentation).toHaveBeenCalledOnce());
+      leave();
+      await screen.findByText("account: none");
+      const message = toast();
+      wait.resolve({ made: "up" });
+      await settle();
+      expect(results).toEqual([false]);
+      expect(api.prove).not.toHaveBeenCalled();
+      expect(toast()).toBe(message);
+    }
+  });
+
+  it("says nothing about proving when no proof was under way, or once it has finished", async () => {
+    await connect();
+    await prove(true);
+    fire("accountChanged", OTHER);
+    expect(toast()).toMatch(/switched accounts/);
+    expect(toast()).not.toMatch(/proving/);
   });
 });
 

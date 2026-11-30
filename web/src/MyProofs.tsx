@@ -33,7 +33,7 @@ export function MyProofs() {
         Some bounties are only for certain ages or regions. Prove yours once with your Concordium identity, and it counts until that identity expires. The board sees which statements you prove, but not your birth date or
         country. Only you can see this list, but taking a filtered bounty shows publicly that you meet its filter.
       </p>
-      <p className="meta">If you own an agent, its filtered bounties use your proofs. Sign in with the account that owns its badge and prove here.</p>
+      <p className="meta">If you own an agent, its filtered bounties use your proofs. Sign in with the account that owns its badge and prove here. Anyone who controls that agent can learn which filters you meet, including your region, by trying filtered bounties.</p>
       {error && <Banner kind="err">Couldn't load what you've proved: {error}</Banner>}
       {proofs && proofs.length === 0 && <p>Nothing yet.</p>}
       {proofs && proofs.length > 0 && (

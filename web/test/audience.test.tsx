@@ -214,5 +214,6 @@ describe("what you've proved", () => {
     const section = (await screen.findByRole("heading", { name: "What you've proved" })).closest("section")!;
     expect(section.textContent).toMatch(/board sees which statements you prove, but not your birth date or country/i);
     expect(section.textContent).toMatch(/agent.*account that owns its badge/i);
+    expect(section.textContent).toMatch(/anyone who controls that agent can learn which filters you meet/i);
   });
 });

@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WalletApi } from "@concordium/browser-wallet-api-helpers";
 import type { PresetId } from "@deplace/shared/audience";
 import { api, ApiError, setToken, type PreparedResponse } from "./api.js";
 import { presetLabel } from "./presets.js";
 import type { BoardConfig, Identity, Names } from "./types.js";
+import { short } from "./components.js";
 import { untilLoaded } from "./retry.js";
 import { connectWallet, requestProof, sendPrepared, signChallenge } from "./wallet.js";
 
@@ -65,6 +66,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  // Goes up at every sign-in and sign-out. A proof started before that belongs to a session that
+  // is over, so it must not send anything or change what the page shows.
+  const signIn = useRef(0);
+  /** What's being proved right now, and for which account. */
+  const proving = useRef<{ label: string; account: string } | null>(null);
 
   // The board may be briefly unreachable when the page opens: keep trying, and clear the
   // error once it answers (unless another message has replaced it meanwhile).
@@ -94,6 +100,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const ch = await api.challenge(w.account);
       const signature = await signChallenge(w.provider, w.account, ch.message);
       const r = await api.login(w.account, ch.nonce, signature);
+      signIn.current++;
+      proving.current = null;
       setToken(r.token);
       setProvider(w.provider);
       setAccount(w.account);
@@ -138,20 +146,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return false;
       }
       const label = presetLabel(preset);
+      const mine = signIn.current;
+      const over = () => signIn.current !== mine;
+      proving.current = { label, account };
       setBusy(true);
       setToast({ kind: "info", text: `${label}: approve the proof in your wallet, using the account you signed in with…` });
       try {
         const { challenge, statements } = await api.proofChallenge(preset);
+        if (over()) return false;
         const presentation = await requestProof(provider, challenge, statements);
+        if (over()) return false;
         setToast({ kind: "info", text: `${label}: checking the proof…` });
         await api.prove(challenge, presentation);
+        if (over()) return false;
         setToast({ kind: "ok", text: `${label} is saved. It counts for bounties with this filter until your identity expires.` });
         return true;
       } catch (e) {
-        setToast(message(e));
+        if (!over()) setToast(message(e));
         return false;
       } finally {
-        setBusy(false);
+        if (!over()) {
+          proving.current = null;
+          setBusy(false);
+        }
       }
     },
     [provider, account],
@@ -163,6 +180,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(() => {
+    signIn.current++;
+    // A proof under way can't clear this itself any more.
+    if (proving.current) setBusy(false);
+    proving.current = null;
     setToken(null);
     setProvider(null);
     setAccount(null);
@@ -174,15 +195,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // account or disconnects this site, sign out instead of carrying on as an account it left.
   useEffect(() => {
     if (!provider || !account) return;
-    const changed = (next: string) => {
-      if (next === account) return;
+    const leave = (why: string, next: string) => {
+      const unfinished = proving.current;
       signOut();
-      setToast({ kind: "info", text: "Your wallet switched accounts, so you're signed out. Connect again to continue with the account it shows now." });
+      setToast({
+        kind: "info",
+        text: unfinished
+          ? `${why} while you were proving ${unfinished.label} for ${short(unfinished.account)}, so you're signed out. To finish, or to check whether it's done (it may already be saved), switch the wallet back to that account and connect again.`
+          : `${why}, so you're signed out.${next}`,
+      });
     };
-    const disconnected = () => {
-      signOut();
-      setToast({ kind: "info", text: "Your wallet disconnected this site, so you're signed out." });
+    const changed = (to: string) => {
+      if (to !== account) leave("Your wallet switched accounts", " Connect again to continue with the account it shows now.");
     };
+    const disconnected = () => leave("Your wallet disconnected this site", "");
     provider.on("accountChanged", changed);
     provider.on("accountDisconnected", disconnected);
     return () => {
