@@ -38,6 +38,12 @@ export function fakeBoard(accounts: TestAccount[], over: Partial<BoardDeps> = {}
     accounts: lookupOf(...accounts),
     idpName: () => "Concordium testnet IP",
     agentWallet: async () => null,
+    presentations: {
+      personalIssuers: async () => [0],
+      check: async () => {
+        throw new Error("no proof is checked in these tests");
+      },
+    },
     fetch,
     sponsor: {
       prepare: async (intent, sender, badge) => {

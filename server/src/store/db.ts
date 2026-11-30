@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { BoardEvent, Bounty, BountyKind } from "@deplace/shared";
+import type { BoardEvent, Bounty, BountyKind, PresetId } from "@deplace/shared";
 import type { DepositOutcome, EscrowStore, StoredTransfer } from "../escrow/worker.js";
 
 /** JSON that keeps bigints: {"$n":"123"}. */
@@ -64,8 +64,25 @@ export class BoardStore {
       CREATE TABLE IF NOT EXISTS deposits (tx TEXT PRIMARY KEY, seq INTEGER NOT NULL, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS x402_payments (bounty_id INTEGER PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS profiles (account TEXT PRIMARY KEY, username TEXT UNIQUE, agent_token TEXT, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS proofs (account TEXT NOT NULL, preset TEXT NOT NULL, proved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (account, preset));
     `);
     this.escrow = this.escrowStore();
+  }
+
+  /** Records that an account proved a preset, replacing an earlier proof of it. Nothing else about the proof is kept. */
+  putProof(account: string, preset: PresetId, provedAt: number, expiresAt: number) {
+    this.db
+      .prepare("INSERT INTO proofs (account, preset, proved_at, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT (account, preset) DO UPDATE SET proved_at = excluded.proved_at, expires_at = excluded.expires_at")
+      .run(account, preset, provedAt, expiresAt);
+  }
+
+  /** Every proof an account made, expired ones included. */
+  proofs(account: string): { preset: PresetId; provedAt: number; expiresAt: number }[] {
+    return this.db.prepare("SELECT preset, proved_at AS provedAt, expires_at AS expiresAt FROM proofs WHERE account = ? ORDER BY preset").all(account).map((r) => ({ ...r })) as unknown as {
+      preset: PresetId;
+      provedAt: number;
+      expiresAt: number;
+    }[];
   }
 
   /** A person's username, stored lowercase, or null. */

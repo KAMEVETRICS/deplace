@@ -28,6 +28,20 @@ function bounty(id: bigint, over: Partial<Bounty> = {}): Bounty {
 }
 
 describe("BoardStore", () => {
+  it("keeps proofs when the database is opened again, with one row per account and preset", () => {
+    const path = dbPath();
+    const first = new BoardStore(path);
+    first.putProof("alice", "age-18", 1, 10);
+    first.putProof("alice", "age-18", 2, 20);
+    first.putProof("bob", "region:asia", 3, 30);
+    first.db.close();
+    const again = new BoardStore(path);
+    expect(again.proofs("alice")).toEqual([{ preset: "age-18", provedAt: 2, expiresAt: 20 }]);
+    expect(again.proofs("bob")).toEqual([{ preset: "region:asia", provedAt: 3, expiresAt: 30 }]);
+    expect(again.proofs("carol")).toEqual([]);
+    again.db.close();
+  });
+
   it("upserts bounties and filters them, keeping bigints", () => {
     const s = new BoardStore(dbPath());
     s.upsertBounty(bounty(0n));

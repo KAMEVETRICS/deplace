@@ -25,22 +25,14 @@ import type { Attestor } from "../identity/attestor.js";
 import { ChallengeStore, challengeMessage } from "../identity/challenge.js";
 import { checkBadge } from "../identity/badge.js";
 import { checkPayoutEligible } from "../identity/eligibility.js";
+import { ProofDesk, type PresentationChain } from "../identity/proofs.js";
 import type { Intent } from "../sponsor/policy.js";
 import type { PreparedTx } from "../sponsor/sponsor.js";
 import { UsernameTaken, type BoardStore, type BountyFilter } from "../store/db.js";
 import { syncFromChain } from "../store/sync.js";
+import { BoardError } from "./errors.js";
 
-/** An error the API and MCP layers report to the caller as-is. */
-export class BoardError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-    this.name = "BoardError";
-  }
-}
+export { BoardError };
 
 export interface BoardDeps {
   config: {
@@ -65,6 +57,8 @@ export interface BoardDeps {
   accounts: AccountInfoLookup;
   idpName(index: number): string | undefined;
   agentWallet(tokenId: bigint): Promise<string | null>;
+  /** Checks the identity proofs people make for bounty filters. */
+  presentations: PresentationChain;
   fetch: typeof fetch;
   sponsor: { prepare(intent: Intent, sender: string, badge?: string): Promise<PreparedTx> };
   attestor: Attestor;
@@ -122,11 +116,13 @@ export interface Prepared {
 
 export class BoardService {
   private readonly challenges: ChallengeStore;
+  private readonly proofDesk: ProofDesk;
   private readonly sessions = new Map<string, Session>();
   private lastSync = 0;
 
   constructor(private readonly d: BoardDeps) {
     this.challenges = new ChallengeStore(d.config.site, 5 * 60_000, d.now);
+    this.proofDesk = new ProofDesk({ chain: d.presentations, accounts: d.accounts, store: d.store, now: d.now });
   }
 
   get config() {
@@ -199,6 +195,31 @@ export class BoardService {
   /** "@name" for people and "Agent #N" for agents, for the accounts that have one. */
   names(accounts: string[]): Record<string, string> {
     return this.d.store.names(accounts);
+  }
+
+  // --- proofs -------------------------------------------------------------------
+
+  /** An agent's key can't make identity proofs (its owner proves instead), and companies have no personal identity. */
+  private ensurePerson(who: Identity) {
+    if (who.kind === "agent") throw new BoardError(403, "an agent can't prove age or region; its owner proves on the web, signed in with the account that owns the badge");
+    if (who.kind === "company") throw new BoardError(403, "company accounts can't prove age or region; only people can");
+  }
+
+  /** What to ask the wallet to prove for one preset. */
+  async proofChallenge(who: Identity, preset: unknown) {
+    this.ensurePerson(who);
+    return this.proofDesk.challenge(who.account, preset);
+  }
+
+  async prove(who: Identity, body: { challenge?: unknown; presentation?: unknown }) {
+    this.ensurePerson(who);
+    return this.proofDesk.prove(who.account, body.challenge, body.presentation);
+  }
+
+  /** The signed-in person's own unexpired proofs. Nobody else can see them. */
+  myProofs(who: Identity) {
+    this.ensurePerson(who);
+    return { proofs: this.proofDesk.current(who.account) };
   }
 
   // --- posting ----------------------------------------------------------------

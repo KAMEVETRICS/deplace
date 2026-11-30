@@ -16,6 +16,7 @@ import { BountyContract, eventsFromSummary } from "./chain/contract.js";
 import { grpcClient, isNotFound, retrying } from "./chain/grpc.js";
 import { Operator } from "./chain/operator.js";
 import { PltClient } from "./chain/plt.js";
+import { chainPresentations } from "./chain/presentations.js";
 import { registryAgentWallet } from "./chain/registry.js";
 import { loadOrCreateAttestorSeed, loadWallet, walletPrivateKey } from "./chain/wallet.js";
 import { escrowChain } from "./escrow/chain-adapter.js";
@@ -133,6 +134,7 @@ service = new BoardService({
   accounts,
   idpName: (i) => idpNames.get(i),
   agentWallet: (tokenId) => registryAgentWallet(client, cfg.registry, tokenId),
+  presentations: chainPresentations(client),
   fetch,
   sponsor,
   attestor,

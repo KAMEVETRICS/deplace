@@ -65,6 +65,15 @@ export function createApp({ service, extraRouters = [], mounts = [], health }: A
   app.put("/me/username", (req, res) => {
     res.json(service.setUsername(who(req), req.body?.username));
   });
+  app.post("/me/proofs/challenge", async (req, res) => {
+    res.json(await service.proofChallenge(who(req), req.body?.preset));
+  });
+  app.post("/me/proofs", async (req, res) => {
+    res.json(await service.prove(who(req), req.body ?? {}));
+  });
+  app.get("/me/proofs", (req, res) => {
+    res.json(service.myProofs(who(req)));
+  });
   app.get("/profiles/:account", async (req, res) => {
     res.json(await service.profile(String(req.params.account)));
   });

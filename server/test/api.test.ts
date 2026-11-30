@@ -3,12 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeIdHash, type Bounty, type BoardEvent } from "@deplace/shared";
 import { createApp } from "../src/api/app.js";
 import { BoardService, type BoardDeps } from "../src/board/service.js";
 import { challengeMessage } from "../src/identity/challenge.js";
 import { Attestor } from "../src/identity/attestor.js";
+import type { CheckedPresentation } from "../src/identity/proofs.js";
 import { BoardStore } from "../src/store/db.js";
 import type { Intent } from "../src/sponsor/policy.js";
 import { lookupOf, testAccount } from "./helpers/accounts.js";
@@ -54,6 +55,7 @@ let service: BoardService;
 let close = () => {};
 let unsponsored = false;
 let badgeResponse: () => Response;
+let checkPresentation: (json: string) => Promise<CheckedPresentation>;
 
 const badgeVerdict = (owner: string) => ({
   token_id: 9,
@@ -86,6 +88,7 @@ function deps(): BoardDeps {
     accounts: lookupOf(poster, company, worker, agentWallet),
     idpName: (i) => ({ 0: "Concordium testnet IP", 4: "Global FinReg Testnet" })[i],
     agentWallet: async () => agentWallet.address,
+    presentations: { personalIssuers: async () => [0], check: (json) => checkPresentation(json) },
     fetch: (async () => badgeResponse()) as unknown as typeof fetch,
     sponsor: {
       prepare: async (intent, sender, badge) => {
@@ -150,6 +153,74 @@ async function loginAccount(acct = poster) {
 }
 
 const spec = { title: "Facts about a page", description: "Title, word count and hash", taskKind: "page-facts", input: { url: "https://example.org" }, kind: "Exclusive", reward: "2", deadline: NOW + 3_600_000 };
+
+async function loginAgent() {
+  const ch = await call("POST", "/auth/challenge", { badge: "B" });
+  const r = await call("POST", "/auth/login", { badge: "B", nonce: ch.body.nonce, signature: await agentWallet.sign(ch.body.message) });
+  expect(r.status).toBe(200);
+  return r.body;
+}
+
+describe("proofs", () => {
+  const ROUTES: [method: string, path: string, body?: unknown][] = [
+    ["POST", "/me/proofs/challenge", { preset: "age-18" }],
+    ["POST", "/me/proofs", { challenge: "00".repeat(32), presentation: "{}" }],
+    ["GET", "/me/proofs"],
+  ];
+
+  it("are only for signed-in people: not agents, companies or visitors", async () => {
+    const tokens = [(await loginAgent()).token, (await loginAccount(company)).token];
+    for (const [method, path, body] of ROUTES) {
+      for (const token of tokens) expect((await call(method, path, body, token)).status, path).toBe(403);
+      expect((await call(method, path, body)).status, path).toBe(401);
+    }
+  });
+
+  async function proveAge18(token: string) {
+    const c = await call("POST", "/me/proofs/challenge", { preset: "age-18" }, token);
+    expect(c.status).toBe(200);
+    checkPresentation = async () => ({
+      challenge: c.body.challenge,
+      credentials: [{ credId: worker.credId, issuer: 0, network: "testnet", kind: "account", active: true, statement: c.body.statements[0].statement }],
+    });
+    return call("POST", "/me/proofs", { challenge: c.body.challenge, presentation: '{"made":"up"}' }, token);
+  }
+
+  it("show up only in the account's own list, never in public answers", async () => {
+    const { token } = await loginAccount(worker);
+    const saved = await proveAge18(token);
+    expect(saved).toEqual({ status: 200, body: { preset: "age-18", expiresAt: new Date(2030, 11).getTime() } });
+    expect((await call("GET", "/me/proofs", undefined, token)).body).toEqual({ proofs: [{ preset: "age-18", provedAt: NOW, expiresAt: saved.body.expiresAt }] });
+    expect((await call("GET", "/me/proofs", undefined, (await loginAccount()).token)).body).toEqual({ proofs: [] });
+
+    chainBounties.set(0n, bounty(0n, { status: { type: "Claimed", worker: worker.address, agent: null } }));
+    for (const path of [`/profiles/${worker.address}`, "/bounties", "/bounties/0", "/config"]) {
+      const r = await call("GET", path);
+      expect(r.status, path).toBe(200);
+      expect(JSON.stringify(r.body), path).not.toContain("age-18");
+    }
+  });
+
+  it("never put a chain error's text, which can hold a presentation, in the answer or the log", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { token } = await loginAccount(worker);
+      const c = await call("POST", "/me/proofs/challenge", { preset: "age-18" }, token);
+      checkPresentation = async () => {
+        throw Object.assign(new Error("SECRET-MARKER"), { code: "SECRET-MARKER", name: "SECRET-MARKER" });
+      };
+      const r = await call("POST", "/me/proofs", { challenge: c.body.challenge, presentation: "{}" }, token);
+      expect(r.status).toBe(503);
+      expect(r.body.retryable).toBe(true);
+      const logged = [...log.mock.calls, ...warn.mock.calls].flat().map((x) => (x instanceof Error ? `${x.name} ${x.message} ${x.stack}` : String(x)));
+      expect(JSON.stringify([r.body, logged])).not.toContain("SECRET-MARKER");
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
 
 describe("auth", () => {
   it("logs a person in with a signed challenge and labels the identity provider", async () => {

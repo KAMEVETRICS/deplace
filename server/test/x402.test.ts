@@ -85,6 +85,7 @@ beforeEach(async () => {
     accounts: lookupOf(poster, worker, other),
     idpName: () => "Concordium testnet IP",
     agentWallet: async () => null,
+    presentations: { personalIssuers: async () => [], check: async () => Promise.reject(new Error("unused")) },
     fetch,
     sponsor: { prepare: async () => ({}) as never },
     attestor: new Attestor("09".repeat(32), () => BigInt(NOW)),
