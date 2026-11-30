@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createPublicKey, verify } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { postAttestationBytes, workAttestationBytes } from "@deplace/shared";
+import { EU_MEMBERS } from "@concordium/web-sdk";
+import { REGIONS, postAttestationBytes, workAttestationBytes } from "@deplace/shared";
 import { ChallengeStore, challengeMessage } from "../src/identity/challenge.js";
 import { classifyAccount, verifyAccountSignature } from "../src/identity/account.js";
 import { checkBadge } from "../src/identity/badge.js";
@@ -48,6 +49,12 @@ describe("challenges", () => {
   it("puts the site and the nonce in a domain-separated message", () => {
     expect(challengeMessage("deplace.space", "abc")).toBe("Deplace/v1/login: sign in to deplace.space (this is not a transaction). Nonce: abc");
     expect(new ChallengeStore("deplace.space").issue("acct-1").message).toMatch(/^Deplace\/v1\/login: sign in to deplace\.space .*Nonce: [0-9a-f]{32}$/);
+  });
+});
+
+describe("regions", () => {
+  it("has the same EU countries as Concordium's SDK", () => {
+    expect([...REGIONS["european-union"].countries].sort()).toEqual([...EU_MEMBERS].sort());
   });
 });
 

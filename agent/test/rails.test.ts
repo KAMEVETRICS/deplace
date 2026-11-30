@@ -155,6 +155,11 @@ describe("spec hash", () => {
     expect(specHashFor(s, ME, 1418n, "EUDemo")).toBe(sha(body('"1418"')));
     expect(specHashFor(s, ME, null, "EUDemo")).toBe(sha(body("null")));
   });
+
+  it("puts a filter last in the hashed bytes", () => {
+    const filtered = body("null").replace(/}$/, ',"audience":{"minAge":18,"regions":["european-union"]}}');
+    expect(specHashFor({ ...s, audience: { minAge: 18, regions: ["european-union"] } }, ME, null, "EUDemo")).toBe(sha(filtered));
+  });
 });
 
 describe("agent token id", () => {
