@@ -171,7 +171,7 @@ export function world(o: WorldOptions = {}) {
   };
 
   /** A bounty as the board would have it, its spec stored under its hash. */
-  function add(b: { id: bigint; kind: BountyKind; poster: string; taskKind: string; input: Record<string, unknown>; reward?: string; funding?: Funding; title?: string }) {
+  function add(b: { id: bigint; kind: BountyKind; poster: string; taskKind: string; input: Record<string, unknown>; reward?: string; funding?: Funding; title?: string; audience?: unknown }) {
     const reward = b.reward ?? "1";
     const spec = {
       title: b.title ?? `Task ${b.id}`,
@@ -184,6 +184,7 @@ export function world(o: WorldOptions = {}) {
       deadline: Number(deadline),
       poster: b.poster,
       posterAgent: null,
+      ...(b.audience === undefined ? {} : { audience: b.audience }),
     };
     const json = JSON.stringify(spec);
     specs.set(sha(json), json);
@@ -366,6 +367,7 @@ export function world(o: WorldOptions = {}) {
         deadline: a.deadline,
         poster: me.address,
         posterAgent: "1418",
+        ...(a.audience === undefined ? {} : { audience: a.audience }),
       });
       specs.set(sha(json), json);
       return preparedCall(
@@ -541,6 +543,7 @@ export function world(o: WorldOptions = {}) {
     dir,
     clock,
     state,
+    add,
     chain,
     scheme,
     fetch: http as typeof fetch,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { agentLink, formatTokenAmount, type BountyKind } from "@deplace/shared";
+import { AUDIENCE_NOTICE, agentLink, formatTokenAmount, parseAudience, type BountyKind } from "@deplace/shared";
 import type { KitChain } from "../chain.js";
 import type { SpendBudget } from "../rails/budget.js";
 import { reasonHash } from "../rails/guard.js";
@@ -96,7 +96,7 @@ interface ListedBounty {
   deadline: string;
   funding: { type: string };
   specHash: string;
-  spec: { title: string; description: string; taskKind: string; input: Record<string, unknown>; reward: string; rewardToken: string } | null;
+  spec: { title: string; description: string; taskKind: string; input: Record<string, unknown>; reward: string; rewardToken: string; audience?: unknown } | null;
 }
 
 interface Detail {
@@ -176,6 +176,12 @@ export function workTools(d: KitDeps): WorkTools {
             d.log(`bounty ${b.id}: its text does not match the spec hash it was posted with; left out`);
             return false;
           }
+          try {
+            parseAudience(b.spec.audience);
+          } catch {
+            d.log(`bounty ${b.id}: its filter can't be read, so nobody can take it; left out`);
+            return false;
+          }
           return true;
         })
         .map((b) => ({
@@ -190,6 +196,7 @@ export function workTools(d: KitDeps): WorkTools {
           funding: b.funding.type,
           deadline: new Date(Number(b.deadline)).toISOString(),
           poster: r.names[b.poster] ?? short(b.poster),
+          ...(b.spec!.audience === undefined ? {} : { audience: b.spec!.audience, publicNotice: AUDIENCE_NOTICE }),
         }));
       return {
         bounties,

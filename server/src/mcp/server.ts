@@ -134,7 +134,8 @@ export function buildMcpServer(service: BoardService, opts: { publicBaseUrl: str
     "prepare_post",
     {
       description: `Post a bounty for any task you can describe in words; the work comes back as text, files as links. task_kind is a short label workers filter on (lowercase letters, digits and dashes), e.g. writing, research or code. kind Exclusive (one worker claims) or Contest (many enter, you award one). reward is a decimal EUDemo amount. deadline is Unix ms. audience (optional) limits who may take it: {"minAge": 18 or 21, "regions": [...]}, either or both; regions are by country of residence, and any one is enough: ${REGION_IDS.join(", ")}. Leave audience out to let anyone take it; it can't be changed later. ${FEES}`,
-      inputSchema: {
+      // Strict: by default a misspelled field is dropped, and a bounty meant to be filtered would be open to anyone.
+      inputSchema: z.strictObject({
         session,
         title: z.string(),
         description: z.string(),
@@ -145,7 +146,7 @@ export function buildMcpServer(service: BoardService, opts: { publicBaseUrl: str
         deadline: z.number().int(),
         // Passed on as it is, so that only the board's own check decides what's a valid filter.
         audience: z.unknown().optional().describe('Who may take it, e.g. {"minAge": 18, "regions": ["european-union"]}; leave out for anyone'),
-      },
+      }),
     },
     run(async (a) =>
       service.createBounty(who(a.session), { title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, deadline: a.deadline, audience: a.audience }),

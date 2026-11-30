@@ -108,6 +108,15 @@ describe("board MCP server", () => {
       expect(intents).toEqual([]);
     });
 
+    it("refuses a misspelled filter field instead of dropping it and posting without one", async () => {
+      const { client, session, intents } = await signedIn(poster);
+      for (const wrong of [{ minAge: 18 }, { min_age: 18 }, { regions: ["asia"] }, { Audience: { minAge: 18 } }]) {
+        const r: any = await client.callTool({ name: "prepare_post", arguments: { ...post, session, ...wrong } });
+        expect(r.isError, JSON.stringify(wrong)).toBe(true);
+      }
+      expect(intents).toEqual([]);
+    });
+
     it("posts and lists a filter, and tells a refused worker what's missing and where to prove it", async () => {
       const { client, session, chain } = await signedIn(worker);
       const audience = { minAge: 18, regions: ["european-union"] };

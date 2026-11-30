@@ -103,6 +103,7 @@ export async function postStep(c: PostContext, spec: SpecFields): Promise<{ id: 
     kind: spec.kind,
     reward: spec.reward,
     deadline: spec.deadline,
+    ...(spec.audience === undefined ? {} : { audience: spec.audience }),
   });
   let ref: string | null = null;
   let txHash = "";

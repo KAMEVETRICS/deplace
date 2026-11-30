@@ -1,4 +1,4 @@
-import { parseTokenAmount, type BountyKind } from "@deplace/shared";
+import { audienceLabel, parseAudience, parseTokenAmount, type Audience, type BountyKind, type MinAge, type RegionId } from "@deplace/shared";
 import { BoardToolError } from "../board-client.js";
 import { RailViolation } from "../rails/guard.js";
 import type { PendingTx } from "../rails/pending.js";
@@ -11,7 +11,7 @@ import { bountyIdOf, deadlineFor, OTHER_PEOPLES_TEXT, stepContext, type KitDeps 
 type R = Promise<Record<string, unknown>>;
 
 export interface HireTools {
-  post_bounty(a: { title: string; description: string; task_kind: string; input: Record<string, unknown>; kind: BountyKind; reward: string; deadline_hours: number; escrow?: boolean }): R;
+  post_bounty(a: { title: string; description: string; task_kind: string; input: Record<string, unknown>; kind: BountyKind; reward: string; deadline_hours: number; escrow?: boolean; min_age?: MinAge; regions?: RegionId[] }): R;
   fund_bounty(a: { bounty_id: string }): R;
   accept(a: { bounty_id: string }): R;
   reject(a: { bounty_id: string; reason: string }): R;
@@ -132,7 +132,14 @@ export function hireTools(d: KitDeps): HireTools {
           throw new KitError(`reward: ${(e as Error).message}`, false);
         }
         if (units <= 0n) throw new KitError("reward must be more than 0", false);
-        const spec = { title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, deadline: d.now() + Math.round(a.deadline_hours * HOUR_MS) };
+        let audience: Audience | undefined;
+        try {
+          const filter = { ...(a.min_age === undefined ? {} : { minAge: a.min_age }), ...(a.regions === undefined ? {} : { regions: a.regions }) };
+          audience = parseAudience(a.min_age === undefined && a.regions === undefined ? undefined : filter);
+        } catch (e) {
+          throw new KitError(`who can take it: ${(e as Error).message}`, false);
+        }
+        const spec = { title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, deadline: d.now() + Math.round(a.deadline_hours * HOUR_MS), ...(audience ? { audience } : {}) };
         const budget = await d.budget();
         const before = new Set(d.pending.list().flatMap((r) => (r.kind === "tx" ? [r.hash] : [])));
         let posted: Awaited<ReturnType<typeof postStep>>;
@@ -154,7 +161,7 @@ export function hireTools(d: KitDeps): HireTools {
         }
         d.relay.done(posted.txHash);
         const { id, relayed } = posted;
-        const out: Record<string, unknown> = { bountyId: id.toString(), txHash: relayed.txHash, link: relayed.link, reward: a.reward, token: d.token.id, deadline: new Date(spec.deadline).toISOString() };
+        const out: Record<string, unknown> = { bountyId: id.toString(), txHash: relayed.txHash, link: relayed.link, reward: a.reward, token: d.token.id, deadline: new Date(spec.deadline).toISOString(), openTo: audience ? audienceLabel(audience) : "anyone" };
         if (a.escrow) {
           // The bounty exists now, whatever happens to the escrow: report it either way.
           try {

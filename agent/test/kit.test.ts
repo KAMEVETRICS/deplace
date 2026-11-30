@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Parameter, Transaction } from "@concordium/web-sdk";
-import { encodeClaim, encodeIdEntry, encodeIdHash, encodeU64 } from "@deplace/shared";
+import { AUDIENCE_NOTICE, encodeClaim, encodeIdEntry, encodeIdHash, encodePost, encodeU64 } from "@deplace/shared";
 import { BoardToolError } from "../src/board-client.js";
+import { KIT_INSTRUCTIONS } from "../src/kit/server.js";
 import { reasonHash } from "../src/rails/guard.js";
-import { ATTACKER, BADGE, WORKER, kitClient, me, preparedCall, sha, world, type World, type WorldOptions } from "./helpers/world.js";
+import { ATTACKER, BADGE, POSTER, WORKER, kitClient, me, preparedCall, sha, world, type World, type WorldOptions } from "./helpers/world.js";
 
 let open: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -178,6 +179,88 @@ function decoded(txJson: string) {
 }
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const posts = (w: World) => w.state.relayed.filter((tx) => decoded(tx).entrypoint === "deplace.post");
+
+describe("the agent kit: bounty filters", () => {
+  const POST = { ...PAGE_FACTS, reward: "1", deadline_hours: 2 };
+  const prepares = (w: World) => w.state.calls.filter((x) => x.name === "prepare_post");
+  const EU18 = { minAge: 18, regions: ["european-union"] };
+
+  it("posts the filter it was asked for, and says who can take the bounty", async () => {
+    const { w, c } = await setup();
+    const r = await c.call("post_bounty", { ...POST, min_age: 18, regions: ["european-union", "africa"] });
+    expect(r.isError).toBe(false);
+    expect(r.body.openTo).toBe("18+ · Africa or European Union");
+    expect(prepares(w)[0]!.args.audience).toEqual({ minAge: 18, regions: ["africa", "european-union"] });
+    const posted = w.state.bounties.get("9")!;
+    expect(posted.spec!.audience).toEqual({ minAge: 18, regions: ["africa", "european-union"] });
+    expect(sha(JSON.stringify(posted.spec))).toBe(posted.specHash);
+  });
+
+  it("sends no audience key without a filter, and says anyone can take it", async () => {
+    const { w, c } = await setup();
+    const r = await c.call("post_bounty", POST);
+    expect(r.body.openTo).toBe("anyone");
+    expect(prepares(w)[0]!.args).not.toHaveProperty("audience");
+  });
+
+  it("refuses before signing when the board drops or changes the filter, and spends nothing", async () => {
+    for (const bent of [undefined, { minAge: 18 }, { minAge: 18, regions: ["asia"] }]) {
+      const { w, c } = await setup({
+        replace: {
+          prepare_post: (a: any) => {
+            const json = JSON.stringify({ title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, rewardToken: "EUDemo", deadline: a.deadline, poster: me.address, posterAgent: "1418", ...(bent ? { audience: bent } : {}) });
+            return preparedCall("post", encodePost({ kind: a.kind, posterAgent: 1418n, specHash: sha(json), reward: 1_000_000n, deadline: BigInt(a.deadline), attestationExpiry: 1n, signature: SIG }));
+          },
+        },
+      });
+      const r = await c.call("post_bounty", { ...POST, min_age: 18, regions: ["european-union"] });
+      expect(r.body, JSON.stringify(bent)).toMatchObject({ refusedBy: "kit", retryable: false });
+      expect(w.state.relayed).toEqual([]);
+      expect(c.budget.spentLast24h()).toBe(0n);
+    }
+  });
+
+  it("refuses a malformed or misspelled filter instead of posting a bounty open to anyone", async () => {
+    const { w, c } = await setup();
+    const wrong = [{ regions: [] }, { min_age: 18, regions: [] }, { regions: ["asia", "asia"] }, { regions: ["germany"] }, { min_age: 16 }, { min_age: null }, { minAge: 18 }, { region: ["asia"] }, { audience: EU18 }];
+    for (const bad of wrong) expect((await c.call("post_bounty", { ...POST, ...bad })).isError, JSON.stringify(bad)).toBe(true);
+    expect(prepares(w)).toEqual([]);
+    expect(w.state.relayed).toEqual([]);
+  });
+
+  it("find_bounties shows the filter and the public notice, only on filtered bounties", async () => {
+    const { w, c } = await setup();
+    w.add({ id: 6n, kind: "Contest", poster: POSTER, taskKind: "writing", input: {}, audience: EU18 });
+    const found = (await c.call("find_bounties", {})).body.bounties;
+    expect(found.map((b: any) => b.id)).toEqual(["6", "5", "4"]);
+    expect(found[0]).toMatchObject({ audience: EU18, publicNotice: AUDIENCE_NOTICE });
+    for (const b of found.slice(1)) {
+      expect(b).not.toHaveProperty("audience");
+      expect(b).not.toHaveProperty("publicNotice");
+    }
+  });
+
+  it("find_bounties leaves out a bounty whose filter can't be read, even though its hash matches", async () => {
+    const { w, c } = await setup();
+    [null, {}, { regions: ["germany"] }].forEach((audience, i) => w.add({ id: BigInt(20 + i), kind: "Exclusive", poster: POSTER, taskKind: "writing", input: {}, audience }));
+    expect((await c.call("find_bounties", {})).body.bounties.map((b: any) => b.id)).toEqual(["5", "4"]);
+  });
+
+  it("passes on what a refused worker is missing and where its owner proves it", async () => {
+    const refusal = { error: "bounty 5 is only for: 18+; this agent's owner must prove it", missing: ["age-18"], proofUrl: "https://deplace.space/#/me" };
+    const { w, c } = await setup({ fail: { prepare_claim: [new BoardToolError("prepare_claim", JSON.stringify(refusal))] } });
+    const r = await c.call("claim", { bounty_id: "5" });
+    expect(r.isError).toBe(true);
+    expect(r.body).toMatchObject({ ...refusal, retryable: false });
+    expect(w.state.relayed).toEqual([]);
+  });
+
+  it("tells the agent that its owner proves, where, and to ask before taking a filtered bounty", () => {
+    expect(KIT_INSTRUCTIONS).toContain("https://deplace.space/#/me");
+    expect(KIT_INSTRUCTIONS).toMatch(/owner qualifies, not the agent/);
+    expect(KIT_INSTRUCTIONS).toMatch(/Never take a filtered bounty unless your owner/);
+  });
+});
 
 describe("the agent kit: posting and paying", () => {
   it("lists exactly the kit's twelve tools", async () => {
