@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { detectConcordiumProvider, type WalletApi } from "@concordium/browser-wallet-api-helpers";
-import { AccountTransactionType, Transaction } from "@concordium/web-sdk";
+import { AccountTransactionType, Transaction, type CredentialStatements } from "@concordium/web-sdk";
 import type { Prepared } from "./types.js";
 
 /** Concordium testnet genesis hash; the wallet reports the selected chain by it. */
@@ -45,6 +45,26 @@ async function askWallet<T>(request: () => Promise<T>): Promise<T> {
 /** Has the wallet sign the board's login challenge with the account. */
 export function signChallenge(provider: WalletApi, account: string, message: string) {
   return askWallet(() => provider.signMessage(account, message));
+}
+
+/** Shown when the wallet gives no proof: the person closed the request, or the statement isn't true for the account. */
+const NOT_PROVED =
+  "Nothing was saved. The wallet can only prove a statement that is true for the account you signed in with. Check that this account is selected in the wallet, then try again.";
+
+/**
+ * Has the wallet prove the board's statement about its owner's identity. Returns the presentation
+ * as text: the SDK's own objects hold bigints, which JSON.stringify can't write.
+ */
+export async function requestProof(provider: WalletApi, challenge: string, statements: CredentialStatements): Promise<string> {
+  const presentation: object = await askWallet(async () => {
+    try {
+      return await provider.requestVerifiablePresentation(challenge, statements);
+    } catch (e) {
+      if (e instanceof Error && e.message.includes(NOT_WHITELISTED)) throw e; // askWallet says what to do about it
+      throw new Error(NOT_PROVED, { cause: e });
+    }
+  });
+  return presentation.toString === Object.prototype.toString ? JSON.stringify(presentation) : presentation.toString();
 }
 
 /**

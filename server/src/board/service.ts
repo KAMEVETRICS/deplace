@@ -345,7 +345,7 @@ export class BoardService {
           ? "company accounts can't take filtered bounties"
           : `prove it at ${proofUrl}`;
     const anyOne = missing.filter((p) => p.startsWith("region:")).length > 1 ? " Any one of the regions is enough." : "";
-    throw new BoardError(403, `bounty ${b.id} is only for: ${audienceLabel(audience)}; ${prove}.${anyOne}`, { missing, proofUrl });
+    throw new BoardError(403, `bounty ${b.id} is only for: ${audienceLabel(audience)}; ${prove}.${anyOne}`, { missing, ...(who.kind === "company" ? {} : { proofUrl }) });
   }
 
   private async ensurePayable(account: string) {

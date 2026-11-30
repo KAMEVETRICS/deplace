@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { AUDIENCE_NOTICE } from "@deplace/shared/audience";
 import { api, ApiError, type Detail } from "../api.js";
-import { AccountLink, Amount, Banner, FeeNotice, FundingBadge, KindBadge, Preview, StatusPill, TxLink, formatAmount, short } from "../components.js";
+import { AccountLink, Amount, AudienceBadge, Banner, FeeNotice, FundingBadge, KindBadge, Preview, StatusPill, TxLink, formatAmount, readAudience, short } from "../components.js";
 import { Icon } from "../icons.js";
 import { useSession } from "../session.js";
 import { relative } from "../time.js";
@@ -39,6 +40,14 @@ export function BountyPage({ id }: { id: string }) {
   const now = Date.now();
   const beforeDeadline = now < Number(b.deadline);
   const s = b.status;
+  // Shown beside the buttons that take a filtered bounty: a claim or a contest entry.
+  const filtered = readAudience(d.spec?.audience) !== null;
+  const notice = filtered && (
+    <p className="meta" id="audience-notice">
+      {AUDIENCE_NOTICE}
+    </p>
+  );
+  const noticeId = filtered ? "audience-notice" : undefined;
 
   async function act(label: string, action: string, body: unknown = {}) {
     const r = await run(label, async () => {
@@ -73,6 +82,7 @@ export function BountyPage({ id }: { id: string }) {
         <div className="row">
           <StatusPill status={s} />
           <FundingBadge funding={b.funding} />
+          <AudienceBadge audience={d.spec?.audience} />
           <KindBadge kind={b.kind} />
         </div>
         <h1>{d.spec?.title ?? `Bounty ${b.id}`}</h1>
@@ -113,10 +123,13 @@ export function BountyPage({ id }: { id: string }) {
             {!account && <p>Connect Concordium Wallet for Web to claim, submit or manage this bounty.</p>}
 
             {account && !isPoster && b.kind === "Exclusive" && s.type === "Open" && beforeDeadline && (
-              <div className="row">
-                <button className="btn" disabled={busy} onClick={() => act("Claim", "claim")}>
-                  Claim this bounty
-                </button>
+              <div className="stack tight">
+                {notice}
+                <div className="row">
+                  <button className="btn" disabled={busy} aria-describedby={noticeId} onClick={() => act("Claim", "claim")}>
+                    Claim this bounty
+                  </button>
+                </div>
               </div>
             )}
 
@@ -130,8 +143,9 @@ export function BountyPage({ id }: { id: string }) {
                   <span>Full work (released on acceptance or payment; only its SHA-256 goes on chain)</span>
                   <textarea value={full} onChange={(e) => setFull(e.target.value)} rows={5} />
                 </label>
+                {b.kind === "Contest" && notice}
                 <div className="row">
-                  <button className="btn" disabled={busy || !full} onClick={() => act(b.kind === "Contest" ? "Enter" : "Submit", "submit", { preview, full })}>
+                  <button className="btn" disabled={busy || !full} aria-describedby={b.kind === "Contest" ? noticeId : undefined} onClick={() => act(b.kind === "Contest" ? "Enter" : "Submit", "submit", { preview, full })}>
                     {b.kind === "Contest" ? "Enter the contest" : "Submit work"}
                   </button>
                 </div>

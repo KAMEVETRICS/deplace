@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AccountAddress, CcdAmount, SequenceNumber, Transaction, TransactionExpiry } from "@concordium/web-sdk";
+import { AccountAddress, CcdAmount, SequenceNumber, Transaction, TransactionExpiry, VerifiablePresentation } from "@concordium/web-sdk";
 import type { WalletApi } from "@concordium/browser-wallet-api-helpers";
 import type { Prepared } from "../src/types.js";
-import { sendPrepared, signChallenge } from "../src/wallet.js";
+import { requestProof, sendPrepared, signChallenge } from "../src/wallet.js";
 
 const addr = (fill: number) => AccountAddress.fromBuffer(new Uint8Array(32).fill(fill).buffer);
 const me = addr(1);
@@ -26,6 +26,26 @@ const refusing = (message: string) =>
       throw new Error(message);
     },
   }) as unknown as WalletApi;
+
+describe("identity proofs", () => {
+  // Made up: it has the right parts, but proves nothing.
+  const MADE_UP = { presentationContext: "ab".repeat(32), proof: { created: "2026-11-30T00:00:00.000Z", proofValue: [], type: "ConcordiumWeakLinkingProofV1" }, type: "VerifiablePresentation", verifiableCredential: [] };
+  const answering = (value: unknown) => ({ requestVerifiablePresentation: async () => value }) as unknown as WalletApi;
+
+  it("turns the wallet's answer into text the SDK reads back, whether it's the SDK's own object or a plain one", async () => {
+    const own = VerifiablePresentation.fromString(JSON.stringify(MADE_UP));
+    for (const answer of [own, MADE_UP]) {
+      const text = await requestProof(answering(answer), "ab", []);
+      expect(JSON.parse(text)).toEqual(MADE_UP);
+      expect(VerifiablePresentation.fromString(JSON.parse(JSON.stringify({ text })).text)).toEqual(own);
+    }
+  });
+
+  it("keeps large numbers exact", async () => {
+    const big = VerifiablePresentation.fromString(JSON.stringify(MADE_UP).replace('"verifiableCredential":[]', '"verifiableCredential":[{"n":9007199254740993}]'));
+    expect(await requestProof(answering(big), "ab", [])).toContain("9007199254740993");
+  });
+});
 
 describe("wallet requests", () => {
   it("tells the person to unlock the wallet when it answers 'Site is not whitelisted'", async () => {

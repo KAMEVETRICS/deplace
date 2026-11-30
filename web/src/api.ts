@@ -1,3 +1,5 @@
+import type { CredentialStatements } from "@concordium/web-sdk";
+import type { PresetId } from "@deplace/shared/audience";
 import type { Bounty, BoardConfig, Identity, Names, Prepared, Stats } from "./types.js";
 
 export class ApiError extends Error {
@@ -60,12 +62,23 @@ export interface Detail {
   links: { contract: string; poster: string; posterAgent: string | null };
 }
 
+/** One thing the signed-in person proved; times are Unix ms. */
+export interface Proof {
+  preset: PresetId;
+  provedAt: number;
+  expiresAt: number;
+}
+
 export const api = {
   config: () => call<BoardConfig>("GET", "/config"),
   schema: () => call<{ type: "ModuleSchema"; value: string }>("GET", "/contract/schema"),
   challenge: (account: string) => call<{ nonce: string; message: string }>("POST", "/auth/challenge", { account }),
   login: (account: string, nonce: string, signature: unknown) => call<{ token: string; identity: Identity }>("POST", "/auth/login", { account, nonce, signature }),
   setUsername: (username: string) => call<{ username: string }>("PUT", "/me/username", { username }),
+  proofs: () => call<{ proofs: Proof[] }>("GET", "/me/proofs"),
+  proofChallenge: (preset: PresetId) => call<{ challenge: string; statements: CredentialStatements }>("POST", "/me/proofs/challenge", { preset }),
+  /** `presentation` is the wallet's answer as text (see requestProof). */
+  prove: (challenge: string, presentation: string) => call<{ preset: PresetId; expiresAt: number }>("POST", "/me/proofs", { challenge, presentation }),
   bounties: (q: Record<string, string>) => call<{ bounties: Bounty[]; names?: Names }>("GET", `/bounties?${new URLSearchParams(q)}`),
   bounty: (id: string) => call<Detail>("GET", `/bounties/${id}`),
   profile: (account: string) =>

@@ -1,5 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
+import type { Audience } from "@deplace/shared/audience";
 import { api } from "../api.js";
+import { AudienceFields } from "../AudienceFields.js";
 import { Banner, FeeNotice } from "../components.js";
 import { useSession } from "../session.js";
 import type { Prepared } from "../types.js";
@@ -94,6 +96,7 @@ export function PostBounty() {
   const [kind, setKind] = useState<"Exclusive" | "Contest">("Exclusive");
   const [reward, setReward] = useState("1");
   const [deadline, setDeadline] = useState(inTwoHours);
+  const [audience, setAudience] = useState<Audience>({});
   const [fundNow, setFundNow] = useState(true);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -116,7 +119,7 @@ export function PostBounty() {
     }
     setProblem(null);
     const r = await run("Post bounty", async () => {
-      const p = await api.post({ title, description, taskKind, input: form.input, kind, reward, deadline: new Date(deadline).getTime() });
+      const p = await api.post({ title, description, taskKind, input: form.input, kind, reward, deadline: new Date(deadline).getTime(), ...(Object.keys(audience).length > 0 ? { audience } : {}) });
       setPrepared(p.prepared);
       return p;
     });
@@ -220,6 +223,7 @@ export function PostBounty() {
             <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
           </label>
         </div>
+        <AudienceFields value={audience} onChange={setAudience} />
         <label className="check">
           <input type="checkbox" checked={fundNow} onChange={(e) => setFundNow(e.target.checked)} />
           <span>Escrow the reward now (custodial escrow account; otherwise the bounty is "Not funded" and paid on delivery)</span>

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Banner } from "../components.js";
+import { MyProofs } from "../MyProofs.js";
 import { useSession } from "../session.js";
 import type { Bounty, Stats } from "../types.js";
 import { BountyCard } from "./Board.js";
 
 export function Profile({ account }: { account: string }) {
-  const { config, names, learnNames, account: me, signOut } = useSession();
+  const { config, names, learnNames, account: me, identity, signOut } = useSession();
   const [p, setP] = useState<{ stats: Stats; identity: { kind: string; idpName: string } | null; link: string } | null>(null);
   const [posted, setPosted] = useState<Bounty[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function Profile({ account }: { account: string }) {
           </div>
         ))}
       </div>
+      {me === account && identity?.kind === "person" && <MyProofs />}
       <h2>Bounties posted</h2>
       {posted.length === 0 ? (
         <p>None yet.</p>

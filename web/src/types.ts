@@ -1,4 +1,5 @@
 /** API shapes as JSON: bigints arrive as decimal strings. */
+import type { Audience } from "@deplace/shared/audience";
 
 export type Funding = { type: "NotFunded" } | { type: "Escrowed"; fundingTx: string };
 
@@ -28,6 +29,8 @@ export interface Spec {
   deadline: number;
   poster: string;
   posterAgent: string | null;
+  /** Who may take it; left out when anyone may. Read it with readAudience: a poster wrote it. */
+  audience?: Audience;
 }
 
 export interface Bounty {

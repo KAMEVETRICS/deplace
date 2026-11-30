@@ -186,6 +186,7 @@ a.card:hover { border-color: var(--line); }
 .badge.promise { color: var(--sand); border-color: rgba(213, 200, 177, 0.5); }
 .badge.danger { color: var(--danger); border-color: rgba(240, 122, 130, 0.5); }
 .badge.quiet { color: var(--muted); }
+.badge.wrap { white-space: normal; }
 
 /* ---- buttons ---- */
 .btn {
@@ -252,6 +253,12 @@ form.stack, .form { gap: 20px; max-width: 42rem; }
 .field-row { display: grid; gap: 16px; }
 @media (min-width: 640px) { .field-row { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); } }
 .check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; color: var(--text); font-size: 0.9375rem; }
+.audience { min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+.audience legend { padding: 0 4px; font-size: 0.875rem; color: var(--text); }
+.audience-regions { display: grid; gap: 0 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.proofs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.prove-region { align-items: flex-end; }
+.prove-region .field { flex: 1 1 200px; }
 .check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--mint); }
 
 /* ---- messages and records ---- */

@@ -62,6 +62,12 @@ export function App() {
                 </a>
               </>
             )}
+            {toast.proofUrl && (
+              <>
+                {" "}
+                <a href={toast.proofUrl}>Prove it</a>
+              </>
+            )}
             {toast.faucetUrl && (
               <>
                 {" "}

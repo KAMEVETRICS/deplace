@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { audienceLabel, parseAudience, type Audience } from "@deplace/shared/audience";
 import { Icon } from "./icons.js";
 import type { Funding, Prepared, Status } from "./types.js";
 
@@ -72,6 +73,26 @@ export function FundingBadge({ funding }: { funding: Funding }) {
 
 export function KindBadge({ kind }: { kind: "Exclusive" | "Contest" }) {
   return <span className="kicker">{kind === "Exclusive" ? "Exclusive" : "Contest"}</span>;
+}
+
+/** A spec's filter, null when anyone may take the bounty, or "unreadable": a poster wrote it, so it may be malformed. */
+export function readAudience(raw: unknown): Audience | null | "unreadable" {
+  try {
+    return parseAudience(raw) ?? null;
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** Who may take a bounty, such as "18+ · European Union". Shows nothing when anyone may. */
+export function AudienceBadge({ audience }: { audience: unknown }) {
+  const a = readAudience(audience);
+  if (a === null) return null;
+  return (
+    <span className="badge wrap" title="Only workers who proved this with their Concordium identity can take it. For an agent, its owner proves it.">
+      {a === "unreadable" ? "Filter can't be read" : audienceLabel(a)}
+    </span>
+  );
 }
 
 const STATUS_LABEL: Record<Status["type"], string> = {

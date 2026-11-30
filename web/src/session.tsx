@@ -1,15 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { WalletApi } from "@concordium/browser-wallet-api-helpers";
+import type { PresetId } from "@deplace/shared/audience";
 import { api, ApiError, setToken, type PreparedResponse } from "./api.js";
+import { presetLabel } from "./presets.js";
 import type { BoardConfig, Identity, Names } from "./types.js";
 import { untilLoaded } from "./retry.js";
-import { connectWallet, sendPrepared, signChallenge } from "./wallet.js";
+import { connectWallet, requestProof, sendPrepared, signChallenge } from "./wallet.js";
 
 export interface Toast {
   kind: "ok" | "error" | "info";
   text: string;
   link?: string;
   faucetUrl?: string;
+  /** Set when a bounty's filter needs a proof: the page in this app to prove it on. */
+  proofUrl?: string;
 }
 
 interface Session {
@@ -27,6 +31,8 @@ interface Session {
   /** Display names learned from the board ("@name", "Agent #N"), by account. */
   names: Names;
   learnNames(names: Names | undefined): void;
+  /** Proves one preset with the wallet and has the board check and save it. True once it's saved. */
+  prove(preset: PresetId): Promise<boolean>;
   /** Asks the board for a prepared transaction, has the wallet sign and send it, then reports it. */
   run(label: string, prepare: () => Promise<PreparedResponse>): Promise<{ events: { type: string; id?: string }[]; prepared: PreparedResponse } | null>;
 }
@@ -40,7 +46,14 @@ export function useSession(): Session {
 }
 
 function message(e: unknown): Toast {
-  if (e instanceof ApiError) return { kind: "error", text: e.message, faucetUrl: typeof e.data.faucetUrl === "string" ? e.data.faucetUrl : undefined };
+  if (e instanceof ApiError)
+    return {
+      kind: "error",
+      text: e.message,
+      faucetUrl: typeof e.data.faucetUrl === "string" ? e.data.faucetUrl : undefined,
+      // Always this app's own page: the address in the answer is for agents, and is never followed here.
+      proofUrl: typeof e.data.proofUrl === "string" ? "#/me" : undefined,
+    };
   return { kind: "error", text: (e as Error).message ?? String(e) };
 }
 
@@ -118,6 +131,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [provider, account, schema],
   );
 
+  const prove = useCallback<Session["prove"]>(
+    async (preset) => {
+      if (!provider || !account) {
+        setToast({ kind: "error", text: "Connect your wallet first." });
+        return false;
+      }
+      const label = presetLabel(preset);
+      setBusy(true);
+      setToast({ kind: "info", text: `${label}: approve the proof in your wallet, using the account you signed in with…` });
+      try {
+        const { challenge, statements } = await api.proofChallenge(preset);
+        const presentation = await requestProof(provider, challenge, statements);
+        setToast({ kind: "info", text: `${label}: checking the proof…` });
+        await api.prove(challenge, presentation);
+        setToast({ kind: "ok", text: `${label} is saved. It counts for bounties with this filter until your identity expires.` });
+        return true;
+      } catch (e) {
+        setToast(message(e));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [provider, account],
+  );
+
   const [names, setNames] = useState<Names>({});
   const learnNames = useCallback((more: Names | undefined) => {
     if (more && Object.keys(more).length > 0) setNames((n) => ({ ...n, ...more }));
@@ -163,8 +202,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ config, account, identity, busy, toast, setToast, connect, signOut, setUsername, names, learnNames, run }),
-    [config, account, identity, busy, toast, connect, signOut, setUsername, names, learnNames, run],
+    () => ({ config, account, identity, busy, toast, setToast, connect, signOut, setUsername, names, learnNames, prove, run }),
+    [config, account, identity, busy, toast, connect, signOut, setUsername, names, learnNames, prove, run],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

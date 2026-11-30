@@ -166,6 +166,13 @@ describe.each<Way>(["claim", "enter"])("a filtered bounty: %s", (way) => {
     await refused(way, person(), 409, {}, /spec|filter/);
   });
 
+  it("tells a company it can't take the bounty, without sending it to a page it can't use", async () => {
+    bountyFor(way, EU18);
+    const company: Identity = { ...person(), kind: "company" };
+    await refused(way, company, 403, { extra: { missing: ["age-18", "region:european-union"] } }, /company accounts/);
+    await expect(take(way, company)).rejects.not.toHaveProperty("extra.proofUrl");
+  });
+
   it("needs no proof when there is no filter", async () => {
     bountyFor(way);
     await allowed(way, person());

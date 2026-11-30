@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { Amount, Banner, FundingBadge, KindBadge, StatusPill, short } from "../components.js";
+import { Amount, AudienceBadge, Banner, FundingBadge, KindBadge, StatusPill, short } from "../components.js";
 import { useSession } from "../session.js";
 import type { Bounty, Names } from "../types.js";
 import { relative } from "../time.js";
@@ -21,6 +21,7 @@ export function BountyCard({ b, decimals, token, names }: { b: Bounty; decimals:
         <div className="row">
           <StatusPill status={b.status} />
           <FundingBadge funding={b.funding} />
+          <AudienceBadge audience={b.spec?.audience} />
         </div>
         <KindBadge kind={b.kind} />
       </div>
