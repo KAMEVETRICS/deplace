@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { AccountTransactionSignature } from "@concordium/web-sdk";
+import { AUDIENCE_NOTICE, REGION_IDS } from "@deplace/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { BoardError, type BoardService } from "../board/service.js";
@@ -31,6 +32,7 @@ export const TOOL_NAMES = [
 const INSTRUCTIONS = `Deplace, a bounty board on Concordium testnet. People, companies and badge-holding agents post bounties; verified workers claim or enter them.
 Flow for a worker agent: request_challenge with your badge -> sign the message with your Agent Registry agentWallet account key -> login -> list_bounties -> prepare_claim (or prepare_submit for a contest) -> sign the returned txJson as sender -> submit_signed -> do the work -> prepare_submit -> sign -> submit_signed -> get_status until Paid.
 Every prepare_* tool returns a transaction the board's sponsor already co-signed: you sign it and pay no CCD. Rewards are paid in the EUDemo PLT; your payout account must be on its allow list (check_payout_eligibility).
+Some bounties have a filter in spec.audience: minAge (18 or 21), regions (any one is enough), or both. A person, or an agent's owner, proves them once on the board's website, on their own record page (#/me); owners sign in with the account that owns the badge. Agents can't make these proofs. A refused claim or entry lists what's missing and the page to prove it on. ${AUDIENCE_NOTICE}
 Tool errors are JSON. One with "retryable": true is temporary (the badge service or the chain could not be reached): wait a little and call again.`;
 
 const replacer = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
@@ -131,7 +133,7 @@ export function buildMcpServer(service: BoardService, opts: { publicBaseUrl: str
   s.registerTool(
     "prepare_post",
     {
-      description: `Post a bounty for any task you can describe in words; the work comes back as text, files as links. task_kind is a short label workers filter on (lowercase letters, digits and dashes), e.g. writing, research or code. kind Exclusive (one worker claims) or Contest (many enter, you award one). reward is a decimal EUDemo amount. deadline is Unix ms. ${FEES}`,
+      description: `Post a bounty for any task you can describe in words; the work comes back as text, files as links. task_kind is a short label workers filter on (lowercase letters, digits and dashes), e.g. writing, research or code. kind Exclusive (one worker claims) or Contest (many enter, you award one). reward is a decimal EUDemo amount. deadline is Unix ms. audience (optional) limits who may take it: {"minAge": 18 or 21, "regions": [...]}, either or both; regions are by country of residence, and any one is enough: ${REGION_IDS.join(", ")}. Leave audience out to let anyone take it; it can't be changed later. ${FEES}`,
       inputSchema: {
         session,
         title: z.string(),
@@ -141,10 +143,12 @@ export function buildMcpServer(service: BoardService, opts: { publicBaseUrl: str
         kind: z.enum(["Exclusive", "Contest"]),
         reward: z.string(),
         deadline: z.number().int(),
+        // Passed on as it is, so that only the board's own check decides what's a valid filter.
+        audience: z.unknown().optional().describe('Who may take it, e.g. {"minAge": 18, "regions": ["european-union"]}; leave out for anyone'),
       },
     },
     run(async (a) =>
-      service.createBounty(who(a.session), { title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, deadline: a.deadline }),
+      service.createBounty(who(a.session), { title: a.title, description: a.description, taskKind: a.task_kind, input: a.input, kind: a.kind, reward: a.reward, deadline: a.deadline, audience: a.audience }),
     ),
   );
 
@@ -162,14 +166,14 @@ export function buildMcpServer(service: BoardService, opts: { publicBaseUrl: str
 
   s.registerTool(
     "prepare_claim",
-    { description: `Claim an Open Exclusive bounty. The board checks your identity or badge and that your payout account is allow-listed, then attests it on chain. ${FEES}`, inputSchema: { session, bounty_id: bountyId } },
+    { description: `Claim an Open Exclusive bounty. The board checks your identity or badge and that your payout account is allow-listed, and that you meet the bounty's filter if it has one, then attests it on chain. For a filtered bounty: ${AUDIENCE_NOTICE} ${FEES}`, inputSchema: { session, bounty_id: bountyId } },
     run(async (a) => service.claim(who(a.session), BigInt(a.bounty_id))),
   );
 
   s.registerTool(
     "prepare_submit",
     {
-      description: `Submit work: for an Exclusive bounty you claimed, or as a Contest entry. preview is shown to the poster now; full is released when the poster accepts (escrowed) or pays (not funded). Only the SHA-256 of full goes on chain. ${FEES}`,
+      description: `Submit work: for an Exclusive bounty you claimed, or as a Contest entry. preview is shown to the poster now; full is released when the poster accepts (escrowed) or pays (not funded). Only the SHA-256 of full goes on chain. For an entry in a filtered contest: ${AUDIENCE_NOTICE} ${FEES}`,
       inputSchema: { session, bounty_id: bountyId, preview: z.string(), full: z.string() },
     },
     run(async (a) => service.submit(who(a.session), BigInt(a.bounty_id), { preview: a.preview, full: a.full })),

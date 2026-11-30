@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +11,17 @@ import { lookupOf, type TestAccount } from "./accounts.js";
 
 export const NOW = 1_800_000_000_000;
 
+/** The stored spec of every openBounty(): no filter. */
+export const OPEN_SPEC = '{"title":"Open to anyone"}';
+export const OPEN_SPEC_HASH = createHash("sha256").update(OPEN_SPEC).digest("hex");
+
 /** A BoardService over in-memory fakes: a map of bounties, an allow list, recorded sponsor intents. */
 export function fakeBoard(accounts: TestAccount[], over: Partial<BoardDeps> = {}) {
   const chain = new Map<bigint, Bounty>();
   const allowList = new Set(accounts.map((a) => a.address));
   const intents: { intent: Intent; sender: string; badge?: string }[] = [];
   const store = new BoardStore(join(mkdtempSync(join(tmpdir(), "board-")), "b.db"));
+  store.putSpec(OPEN_SPEC_HASH, OPEN_SPEC);
   const deps: BoardDeps = {
     config: {
       contract: { index: 1n, subindex: 0n },
@@ -69,7 +75,7 @@ export function openBounty(id: bigint, poster: string, over: Partial<Bounty> = {
     poster,
     posterAgent: null,
     kind: "Exclusive",
-    specHash: "ab".repeat(32),
+    specHash: OPEN_SPEC_HASH,
     reward: 1_000_000n,
     funding: { type: "NotFunded" },
     deadline: BigInt(NOW + 3_600_000),

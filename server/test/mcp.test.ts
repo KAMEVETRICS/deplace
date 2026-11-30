@@ -1,9 +1,10 @@
+import { AUDIENCE_NOTICE } from "@deplace/shared";
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildMcpServer, TOOL_NAMES } from "../src/mcp/server.js";
 import { testAccount } from "./helpers/accounts.js";
-import { fakeBoard, openBounty } from "./helpers/board.js";
+import { fakeBoard, NOW, openBounty } from "./helpers/board.js";
 
 const poster = testAccount(51);
 const worker = testAccount(52);
@@ -86,6 +87,44 @@ describe("board MCP server", () => {
     const prepared = json(await client.callTool({ name: "prepare_claim", arguments: { session: login.token, bounty_id: "0" } }));
     expect(prepared.prepared.feeSponsored).toBe(true);
     expect(intents[0]).toMatchObject({ sender: worker.address, intent: { entrypoint: "claim" } });
+  });
+
+  describe("filters", () => {
+    const post = { title: "T", description: "D", task_kind: "writing", input: {}, kind: "Exclusive", reward: "1", deadline: NOW + 3_600_000 };
+    async function signedIn(who: typeof poster) {
+      const c = await connect();
+      const ch = json(await c.client.callTool({ name: "request_challenge", arguments: { account: who.address } }));
+      const login = json(await c.client.callTool({ name: "login", arguments: { account: who.address, nonce: ch.nonce, signature: await who.sign(ch.message) } }));
+      return { ...c, session: login.token as string };
+    }
+
+    it("refuses a malformed filter instead of posting without one", async () => {
+      const { client, session, intents } = await signedIn(poster);
+      for (const audience of [null, {}, { regions: ["germany"] }, "18+"]) {
+        const r: any = await client.callTool({ name: "prepare_post", arguments: { ...post, session, audience } });
+        expect(r.isError, JSON.stringify(audience)).toBe(true);
+        expect(r.content[0].text).toMatch(/audience/);
+      }
+      expect(intents).toEqual([]);
+    });
+
+    it("posts and lists a filter, and tells a refused worker what's missing and where to prove it", async () => {
+      const { client, session, chain } = await signedIn(worker);
+      const audience = { minAge: 18, regions: ["european-union"] };
+      const posted = json(await client.callTool({ name: "prepare_post", arguments: { ...post, session, audience } }));
+      chain.set(0n, openBounty(0n, poster.address, { specHash: posted.specHash }));
+      expect(json(await client.callTool({ name: "list_bounties", arguments: {} })).bounties[0].spec.audience).toEqual(audience);
+      const r: any = await client.callTool({ name: "prepare_claim", arguments: { session, bounty_id: "0" } });
+      expect(r.isError).toBe(true);
+      expect(json(r)).toMatchObject({ missing: ["age-18", "region:european-union"], proofUrl: "https://board.test/#/me" });
+      expect(json(r)).not.toHaveProperty("retryable");
+    });
+
+    it("says before a claim or entry that taking a filtered bounty is public", async () => {
+      const { client } = await connect();
+      const { tools } = await client.listTools();
+      for (const name of ["prepare_claim", "prepare_submit"]) expect(tools.find((t) => t.name === name)?.description, name).toContain(AUDIENCE_NOTICE);
+    });
   });
 
   it("reports payout eligibility with the faucet link", async () => {

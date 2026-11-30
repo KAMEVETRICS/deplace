@@ -23,6 +23,8 @@ const SPONSOR = testAccount(36).address;
 const CONTRACT = { index: 13001n, subindex: 0n };
 const NOW = 1_800_000_000_000;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** The stored spec of every bounty(): no filter. */
+const OPEN_SPEC = '{"title":"Open to anyone"}';
 
 function bounty(id: bigint, over: Partial<Bounty> = {}): Bounty {
   return {
@@ -30,7 +32,7 @@ function bounty(id: bigint, over: Partial<Bounty> = {}): Bounty {
     poster: poster.address,
     posterAgent: null,
     kind: "Exclusive",
-    specHash: "ab".repeat(32),
+    specHash: sha(OPEN_SPEC),
     reward: 2_000_000n,
     funding: { type: "NotFunded" },
     deadline: BigInt(NOW + 3_600_000),
@@ -66,6 +68,8 @@ const badgeVerdict = (owner: string) => ({
 });
 
 function deps(): BoardDeps {
+  const store = new BoardStore(join(mkdtempSync(join(tmpdir(), "api-")), "b.db"));
+  store.putSpec(sha(OPEN_SPEC), OPEN_SPEC);
   return {
     config: {
       contract: CONTRACT,
@@ -77,7 +81,7 @@ function deps(): BoardDeps {
       badgeApi: "https://badge.example",
       site: "board.test",
     },
-    store: new BoardStore(join(mkdtempSync(join(tmpdir(), "api-")), "b.db")),
+    store,
     chain: {
       view: async (id) => chainBounties.get(id) ?? null,
       entry: async () => null,

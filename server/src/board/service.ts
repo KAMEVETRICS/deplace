@@ -3,6 +3,7 @@ import type { AccountTransactionSignature } from "@concordium/web-sdk";
 import {
   accountLink,
   agentLink,
+  audienceLabel,
   encodeClaim,
   encodeEnter,
   encodeIdEntry,
@@ -10,8 +11,12 @@ import {
   encodePost,
   encodeU64,
   instanceLink,
+  missingPresets,
+  parseAudience,
   parseTokenAmount,
+  specJson,
   txLink,
+  type Audience,
   type BoardEvent,
   type Bounty,
   type BountyKind,
@@ -101,6 +106,8 @@ export interface SpecInput {
   reward: string;
   /** Unix ms. */
   deadline: number;
+  /** Who may take it, as the poster sent it; parseAudience decides whether it's valid. */
+  audience?: unknown;
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60_000;
@@ -249,19 +256,14 @@ export class BoardService {
   async createBounty(who: Identity, s: SpecInput): Promise<Prepared & { specHash: string }> {
     this.validateSpec(s);
     const reward = this.parseReward(s.reward);
-    // Fixed key order: these exact bytes are what the on-chain spec hash commits to.
-    const json = JSON.stringify({
-      title: s.title.trim(),
-      description: s.description,
-      taskKind: s.taskKind,
-      input: s.input,
-      kind: s.kind,
-      reward: s.reward,
-      rewardToken: this.d.config.rewardTokenId,
-      deadline: s.deadline,
-      poster: who.account,
-      posterAgent: who.tokenId?.toString() ?? null,
-    });
+    let audience: Audience | undefined;
+    try {
+      audience = parseAudience(s.audience);
+    } catch (e) {
+      throw new BoardError(400, `audience: ${(e as Error).message}`);
+    }
+    // These exact bytes are what the on-chain spec hash commits to.
+    const json = specJson({ ...s, audience }, who.account, who.tokenId ?? null, this.d.config.rewardTokenId);
     const specHash = sha256(json);
     this.d.store.putSpec(specHash, json);
     await this.recheckAgent(who);
@@ -300,14 +302,50 @@ export class BoardService {
   /**
    * Agents are checked again before the board attests anything for them, so a badge that was
    * revoked, or a wallet that changed, since login stops working at once. Fails closed.
+   * Returns whose proofs count for a filter: the badge's owner right now for an agent, whose
+   * wallet may be another account, and the account itself for anyone else.
    */
-  private async recheckAgent(who: Identity) {
-    if (who.kind !== "agent" || !who.badge || who.tokenId === undefined) return;
+  private async recheckAgent(who: Identity): Promise<string> {
+    if (who.kind !== "agent") return who.account;
+    if (!who.badge || who.tokenId === undefined) throw new BoardError(401, "the agent's session has no badge; log in again");
     const badge = await checkBadge(this.d.fetch, this.d.config.badgeApi, who.badge);
     if (!badge.ok) throw new BoardError(badge.unavailable ? 503 : 401, badge.reason, badge.retryAfter ? { retryAfter: badge.retryAfter } : {});
     if (badge.tokenId !== who.tokenId) throw new BoardError(401, "the badge now points at another agent; log in again");
     const wallet = (await this.d.agentWallet(badge.tokenId)) ?? badge.owner;
     if (wallet !== who.account) throw new BoardError(401, "the agent's wallet changed since login; log in again");
+    return badge.owner;
+  }
+
+  /** The filter the poster hashed on chain. Refuses when it can't be known, rather than letting anyone in. */
+  private audienceOf(b: Bounty): Audience | undefined {
+    const json = this.d.store.spec(b.specHash);
+    if (json === null || sha256(json) !== b.specHash) {
+      throw new BoardError(409, `this board doesn't have the spec of bounty ${b.id} that its hash on chain commits to, so it can't check who may take it`);
+    }
+    try {
+      const spec: unknown = JSON.parse(json);
+      if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new Error("not an object");
+      return parseAudience((spec as { audience?: unknown }).audience);
+    } catch {
+      throw new BoardError(409, `the spec of bounty ${b.id} has a filter this board can't read, so it can't check who may take it`);
+    }
+  }
+
+  /** Refuses unless `subject`, whose proofs count for this worker, meets the bounty's filter. */
+  private ensureAudience(who: Identity, b: Bounty, subject: string) {
+    const audience = this.audienceOf(b);
+    if (!audience) return;
+    const missing = missingPresets(audience, this.proofDesk.valid(subject));
+    if (missing.length === 0) return;
+    const proofUrl = `https://${this.d.config.site}/#/me`;
+    const prove =
+      who.kind === "agent"
+        ? `this agent's owner must prove it at ${proofUrl}, signed in with the account that owns the badge`
+        : who.kind === "company"
+          ? "company accounts can't take filtered bounties"
+          : `prove it at ${proofUrl}`;
+    const anyOne = missing.filter((p) => p.startsWith("region:")).length > 1 ? " Any one of the regions is enough." : "";
+    throw new BoardError(403, `bounty ${b.id} is only for: ${audienceLabel(audience)}; ${prove}.${anyOne}`, { missing, proofUrl });
   }
 
   private async ensurePayable(account: string) {
@@ -329,7 +367,7 @@ export class BoardService {
     if (b.status.type !== "Open") throw new BoardError(409, `bounty ${id} is ${b.status.type}, not Open`);
     if (BigInt(this.d.now()) >= b.deadline) throw new BoardError(409, "the deadline has passed");
     if (b.poster === who.account) throw new BoardError(409, "you cannot claim your own bounty");
-    await this.recheckAgent(who);
+    this.ensureAudience(who, b, await this.recheckAgent(who));
     await this.ensurePayable(who.account);
     const agent = who.tokenId ?? null;
     const a = this.d.attestor.attestWork({ kind: "claim", contract: this.d.config.contract, bountyId: id, worker: who.account, agent }, ATTESTATION_TTL_MS);
@@ -352,7 +390,7 @@ export class BoardService {
       if (b.status.type !== "Open") throw new BoardError(409, `contest ${id} is ${b.status.type}, not Open`);
       if (BigInt(this.d.now()) >= b.deadline) throw new BoardError(409, "the deadline has passed");
       if (b.poster === who.account) throw new BoardError(409, "you cannot enter your own contest");
-      await this.recheckAgent(who);
+      this.ensureAudience(who, b, await this.recheckAgent(who));
       await this.ensurePayable(who.account);
       const agent = who.tokenId ?? null;
       const a = this.d.attestor.attestWork({ kind: "enter", contract: this.d.config.contract, bountyId: id, worker: who.account, agent }, ATTESTATION_TTL_MS);
