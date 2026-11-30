@@ -89,6 +89,9 @@ export interface Identity {
   username?: string | null;
 }
 
+/** Every field a post may have. */
+const SPEC_FIELDS: ReadonlySet<string> = new Set(["title", "description", "taskKind", "input", "kind", "reward", "deadline", "audience"] satisfies (keyof SpecInput)[]);
+
 /** As D place: lowercase letters, digits and underscores, 3 to 20 characters. */
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 
@@ -229,6 +232,11 @@ export class BoardService {
     return { proofs: this.proofDesk.current(who.account) };
   }
 
+  /** Called from the server loop, so an expired proof doesn't stay stored. */
+  forgetExpiredProofs() {
+    this.proofDesk.forgetExpired();
+  }
+
   // --- posting ----------------------------------------------------------------
 
   private parseReward(reward: string): bigint {
@@ -244,6 +252,10 @@ export class BoardService {
   }
 
   private validateSpec(s: SpecInput) {
+    if (typeof s !== "object" || s === null || Array.isArray(s)) throw new BoardError(400, "send the bounty as a JSON object");
+    // A misspelled field would otherwise be dropped, and a bounty meant to be filtered would be open to anyone.
+    const unknown = Object.keys(s).find((k) => !SPEC_FIELDS.has(k));
+    if (unknown !== undefined) throw new BoardError(400, `unknown field ${JSON.stringify(unknown.slice(0, 40))}; use ${[...SPEC_FIELDS].join(", ")}`);
     if (typeof s?.title !== "string" || s.title.trim().length === 0 || s.title.length > 120) throw new BoardError(400, "title must be 1 to 120 characters");
     if (typeof s.description !== "string" || s.description.length > 4000) throw new BoardError(400, "description must be at most 4000 characters");
     if (typeof s.taskKind !== "string" || !/^[a-z0-9-]{1,32}$/.test(s.taskKind)) throw new BoardError(400, "taskKind must be lowercase letters, digits or dashes");

@@ -76,7 +76,12 @@ export class BoardStore {
       .run(account, preset, provedAt, expiresAt);
   }
 
-  /** Every proof an account made, expired ones included. */
+  /** Deletes every proof that expired at `now` or earlier. */
+  deleteProofsExpiredBy(now: number) {
+    this.db.prepare("DELETE FROM proofs WHERE expires_at <= ?").run(now);
+  }
+
+  /** An account's stored proofs. One that just expired may still be here until it's deleted. */
   proofs(account: string): { preset: PresetId; provedAt: number; expiresAt: number }[] {
     return this.db.prepare("SELECT preset, proved_at AS provedAt, expires_at AS expiresAt FROM proofs WHERE account = ? ORDER BY preset").all(account).map((r) => ({ ...r })) as unknown as {
       preset: PresetId;

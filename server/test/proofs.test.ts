@@ -16,6 +16,8 @@ let now: number;
 let store: BoardStore;
 let desk: ProofDesk;
 let checks: string[];
+/** What the desk told the chain adapter to expect, per check. */
+let expected: unknown[];
 /** What the chain adapter says about the presentation, given the challenge it was asked about. */
 let answer: () => CheckedPresentation | Promise<CheckedPresentation>;
 let issuers: () => Promise<number[]>;
@@ -24,6 +26,7 @@ beforeEach(() => {
   now = START;
   store = new BoardStore(join(mkdtempSync(join(tmpdir(), "proofs-")), "b.db"));
   checks = [];
+  expected = [];
   answer = () => {
     throw new Error("the test set no answer");
   };
@@ -31,8 +34,9 @@ beforeEach(() => {
   desk = new ProofDesk({
     chain: {
       personalIssuers: () => issuers(),
-      check: async (json) => {
+      check: async (json, want) => {
         checks.push(json);
+        expected.push(want);
         return answer();
       },
     },
@@ -204,6 +208,36 @@ describe("checking a proof", () => {
     await refused(desk.prove(alice.address, c.challenge, PRESENTATION), 400, /did not verify/);
   });
 
+  it("tells the chain check which challenge and statement to expect, so it can refuse others before the slow part", async () => {
+    const c = await asked("region:africa");
+    await desk.prove(alice.address, c.challenge, PRESENTATION);
+    expect(expected).toEqual([{ challenge: c.challenge, statement: JSON.parse(JSON.stringify(c.statements[0]!.statement)) }]);
+  });
+
+  it.each([
+    ["challenge", /another challenge/],
+    ["statement", /another statement/],
+  ] as const)("says so when the chain check refuses the claimed %s", async (reason, message) => {
+    const c = await asked("age-18");
+    answer = () => {
+      throw new InvalidPresentation(reason);
+    };
+    await refused(desk.prove(alice.address, c.challenge, PRESENTATION), 400, message);
+  });
+
+  it("counts only the account's first credential: another may be a different person's", async () => {
+    const joint = testAccount(53, 0);
+    const second = structuredClone((joint.info.accountCredentials as unknown as Record<number, { value: { contents: { credId: string } } }>)[0]!);
+    second.value.contents.credId = "ee".repeat(48);
+    (joint.info.accountCredentials as unknown as Record<number, unknown>)[1] = second;
+    desk = new ProofDesk({ chain: { personalIssuers: async () => [0], check: async () => answer() }, accounts: lookupOf(joint), store, now: () => now });
+    const other = await asked("region:asia", { credential: { credId: "ee".repeat(48) } }, joint);
+    await expect(desk.prove(joint.address, other.challenge, PRESENTATION)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/first identity/) });
+    expect(store.proofs(joint.address)).toEqual([]);
+    const first = await asked("region:asia", {}, joint);
+    await expect(desk.prove(joint.address, first.challenge, PRESENTATION)).resolves.toMatchObject({ preset: "region:asia" });
+  });
+
   it("refuses malformed input without using the challenge up", async () => {
     const c = await asked("age-18");
     for (const bad of [undefined, null, {}, 5, ""]) await refused(desk.prove(alice.address, c.challenge, bad), 400, /presentation/);
@@ -262,6 +296,18 @@ describe("checking a proof", () => {
     now += 60 * 60_000 + 1;
     const later = await asked("age-18");
     await expect(desk.prove(alice.address, later.challenge, PRESENTATION)).resolves.toMatchObject({ preset: "age-18" });
+  });
+});
+
+describe("expired proofs", () => {
+  it("are deleted, for people who never come back too, and others are kept", () => {
+    store.putProof(alice.address, "age-18", START - 10, START);
+    store.putProof(bob.address, "region:asia", START - 10, START + 1);
+    desk.forgetExpired();
+    expect(store.db.prepare("SELECT account, preset FROM proofs").all().map((r) => ({ ...r }))).toEqual([{ account: bob.address, preset: "region:asia" }]);
+    now = START + 1;
+    desk.forgetExpired();
+    expect(store.db.prepare("SELECT count(*) AS n FROM proofs").get()).toMatchObject({ n: 0 });
   });
 });
 

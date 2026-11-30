@@ -165,6 +165,20 @@ async function loginAgent() {
   return r.body;
 }
 
+describe("posting over REST", () => {
+  it("refuses a misspelled field instead of dropping it and posting a bounty open to anyone", async () => {
+    const { token } = await loginAccount();
+    for (const wrong of [{ audiance: { minAge: 18 } }, { minAge: 18 }, { min_age: 18 }, { regions: ["asia"] }]) {
+      const r = await call("POST", "/bounties", { ...spec, ...wrong }, token);
+      expect(r.status, JSON.stringify(wrong)).toBe(400);
+      expect(r.body.error).toContain(Object.keys(wrong)[0]!);
+    }
+    for (const body of [null, [], "x", 5]) expect((await call("POST", "/bounties", body, token)).status, JSON.stringify(body)).toBe(400);
+    expect(intents).toEqual([]);
+    expect((await call("POST", "/bounties", { ...spec, audience: { minAge: 18 } }, token)).status).toBe(200);
+  });
+});
+
 describe("proofs", () => {
   const ROUTES: [method: string, path: string, body?: unknown][] = [
     ["POST", "/me/proofs/challenge", { preset: "age-18" }],

@@ -242,6 +242,7 @@ async function loop() {
   if (busy) return;
   busy = true;
   try {
+    service.forgetExpiredProofs(); // first: it needs no network, so an outage can't keep them
     await service.sync(0);
     await keep();
     await service.retryUnrecordedPayments(recordPayout);

@@ -20,9 +20,18 @@ export interface CheckedPresentation {
   }[];
 }
 
-/** The proof itself is bad. It carries no detail, because SDK messages can hold parts of the presentation. */
+/** What the wallet was asked to prove, as plain JSON. */
+export interface ExpectedClaims {
+  challenge: string;
+  statement: unknown;
+}
+
+/**
+ * The proof itself is bad, or claims something else than was asked. Only the kind of problem is
+ * kept, because SDK messages can hold parts of the presentation.
+ */
 export class InvalidPresentation extends Error {
-  constructor() {
+  constructor(readonly reason: "proof" | "challenge" | "statement" = "proof") {
     super("the presentation did not verify");
     this.name = "InvalidPresentation";
   }
@@ -31,8 +40,13 @@ export class InvalidPresentation extends Error {
 export interface PresentationChain {
   /** The identity providers that issue identities to people (not companies). */
   personalIssuers(): Promise<number[]>;
-  /** Throws InvalidPresentation if the proof is bad; any other error means the check couldn't be done. */
-  check(presentationJson: string): Promise<CheckedPresentation>;
+  /**
+   * Throws InvalidPresentation if the proof is bad; any other error means the check couldn't be
+   * done. Verifying takes longer the more a presentation claims, and its sender decides that, so
+   * one that doesn't claim exactly `expected` is refused before any verifying. Those claims are
+   * unverified at that point: they can only refuse, and the result must still be compared.
+   */
+  check(presentationJson: string, expected: ExpectedClaims): Promise<CheckedPresentation>;
 }
 
 interface Pending {
@@ -47,10 +61,17 @@ interface Pending {
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_OPEN_CHALLENGES = 10;
 const HOUR_MS = 60 * 60_000;
-/** One check holds up the whole board for about half a second, so each account gets a limited number. */
+/** Even one exact, size-limited check holds up the whole board for about half a second, so each account gets a limited number. */
 const MAX_CHECKS_PER_HOUR = 20;
 
-const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v ?? null, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+const REFUSALS: Record<InvalidPresentation["reason"], string> = {
+  proof: "the proof did not verify; nothing was saved",
+  challenge: "the proof was made for another challenge; nothing was saved",
+  statement: "the proof is for another statement than the one asked for; nothing was saved",
+};
+
+/** Any value as plain JSON, bigints as strings, so values from the SDK and our own compare equal. */
+export const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v ?? null, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
 const isPreset = (v: unknown): v is PresetId => (PRESET_IDS as readonly unknown[]).includes(v);
 
 /** The one statement a preset stands for. Regions are sets of countries of residence, sorted as proofs return them. */
@@ -77,7 +98,7 @@ export class ProofDesk {
     private readonly d: {
       chain: PresentationChain;
       accounts: AccountInfoLookup;
-      store: Pick<BoardStore, "putProof" | "proofs">;
+      store: Pick<BoardStore, "putProof" | "proofs" | "deleteProofsExpiredBy">;
       now(): number;
     },
   ) {}
@@ -109,23 +130,28 @@ export class ProofDesk {
 
     let checked: CheckedPresentation;
     try {
-      checked = await this.reachingChain(() => this.d.chain.check(presentation));
+      checked = await this.reachingChain(() => this.d.chain.check(presentation, { challenge, statement: asked.statement }));
     } catch (e) {
-      if (e instanceof InvalidPresentation) throw new BoardError(400, "the proof did not verify; nothing was saved");
+      if (e instanceof InvalidPresentation) throw new BoardError(400, REFUSALS[e.reason]);
       throw e;
     }
-    if (checked.challenge !== challenge) throw new BoardError(400, "the proof was made for another challenge; nothing was saved");
+    if (checked.challenge !== challenge) throw new BoardError(400, REFUSALS.challenge);
     const c = checked.credentials[0];
     if (!c || checked.credentials.length !== 1 || c.kind !== "account") throw new BoardError(400, "the proof must come from exactly one account; nothing was saved");
     if (c.network !== "testnet") throw new BoardError(400, "the proof must come from testnet; nothing was saved");
     if (!c.active) throw new BoardError(400, "the account's identity has expired or isn't active yet; nothing was saved");
-    if (!isDeepStrictEqual(plain(c.statement), asked.statement)) throw new BoardError(400, "the proof is for another statement than the one asked for; nothing was saved");
+    if (!isDeepStrictEqual(plain(c.statement), asked.statement)) throw new BoardError(400, REFUSALS.statement);
 
     // The wallet lets its user pick any of their accounts, and a proof could have been borrowed
-    // from someone else, so it counts only if the credential is this account's own on chain.
+    // from someone else, so it counts only if the credential is this account's own on chain. An
+    // account can hold other people's credentials too, and together they could meet a filter that
+    // no one of them meets. So only the first counts, the one that can't be removed or replaced
+    // and that also tells people from companies.
     const info = await this.reachingChain(() => this.d.accounts(account));
-    const own = Object.values(info?.accountCredentials ?? {}).find((x) => x.value.type === "normal" && x.value.contents.credId === c.credId);
-    if (!own) throw new BoardError(400, "the proof comes from another account; choose the account you signed in with in the wallet. Nothing was saved");
+    const own = info?.accountCredentials[0];
+    if (own?.value.type !== "normal" || own.value.contents.credId !== c.credId) {
+      throw new BoardError(400, "the proof doesn't come from the first identity on the account you signed in with; choose that account in the wallet. Nothing was saved");
+    }
     const { ipIdentity, policy } = own.value.contents;
     if (c.issuer !== ipIdentity || !asked.issuers.includes(ipIdentity)) {
       throw new BoardError(400, "the proof must come from an identity provider for people; nothing was saved");
@@ -147,6 +173,11 @@ export class ProofDesk {
   current(account: string): { preset: PresetId; provedAt: number; expiresAt: number }[] {
     const now = this.d.now();
     return this.d.store.proofs(account).filter((p) => p.expiresAt > now);
+  }
+
+  /** Deletes expired proofs, including those of people who never come back. */
+  forgetExpired() {
+    this.d.store.deleteProofsExpiredBy(this.d.now());
   }
 
   private countCheck(account: string) {
