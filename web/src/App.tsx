@@ -82,7 +82,7 @@ export function App() {
         {needsUsername(identity) ? <UsernameGate /> : <Page hash={hash} />}
       </div>
       <p className="meta foot-note">
-        Escrow is custodial: escrowed rewards sit in the board's operator account and move only as the deplace contract's state allows. Protocol-Level Locks replace it once they reach testnet.
+        The board controls the escrow account. Its software follows the contract when it makes payments, but the contract can't stop someone with the escrow key from moving the money. We plan to replace this account before mainnet.
       </p>
     </Shell>
   );

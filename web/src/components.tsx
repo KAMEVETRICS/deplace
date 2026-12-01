@@ -61,7 +61,7 @@ export function Amount({ units, decimals, token, big }: { units: string; decimal
 
 export function FundingBadge({ funding }: { funding: Funding }) {
   return funding.type === "Escrowed" ? (
-    <span className="badge funded" title="The reward sits in the board's escrow account (custodial until Protocol-Level Locks reach testnet). Payout follows the contract state.">
+    <span className="badge funded" title="The reward is in an escrow account the board controls. Its software follows the contract when it pays, but the contract can't stop someone with the escrow key from moving the money.">
       Escrowed (custodial)
     </span>
   ) : (

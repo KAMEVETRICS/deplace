@@ -50,6 +50,10 @@ describe("FundingBadge", () => {
   it("says the escrow is custodial", () => {
     render(<FundingBadge funding={{ type: "Escrowed", fundingTx: "ab".repeat(32) }} />);
     expect(screen.getByText("Escrowed (custodial)")).toBeTruthy();
+    const note = screen.getByText("Escrowed (custodial)").getAttribute("title")!;
+    expect(note).toMatch(/board controls/);
+    expect(note).toMatch(/contract can't stop someone with the escrow key/);
+    expect(note).not.toMatch(/testnet/);
   });
 
   it("marks unfunded bounties as a promise", () => {

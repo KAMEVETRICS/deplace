@@ -103,6 +103,16 @@ async function prove(expected: boolean) {
 
 const NOT_PROVED = "Nothing was saved. The wallet can only prove a statement that is true for the account you signed in with. Check that this account is selected in the wallet, then try again.";
 
+describe("the footer", () => {
+  it("says who controls the escrow, and doesn't claim the contract does", () => {
+    const text = document.querySelector(".foot-note")!.textContent!;
+    expect(text).toMatch(/The board controls the escrow account/);
+    expect(text).toMatch(/contract can't stop someone with the escrow key from moving the money/);
+    expect(text).toMatch(/before mainnet/);
+    expect(text).not.toMatch(/only as|reach testnet/);
+  });
+});
+
 describe("proving a preset", () => {
   it("asks the board, then the wallet, then has the board check the answer", async () => {
     await connect();
